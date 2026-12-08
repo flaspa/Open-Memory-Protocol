@@ -1,4 +1,7 @@
-"""MCP server exposing read-only OMP runtime tools over Codex's Markdown memory."""
+"""MCP server exposing OMP runtime tools over Codex's Markdown memory.
+
+Read-only by default; `allow_write=True` adds `omp_remember` (create only).
+"""
 
 from __future__ import annotations
 
@@ -31,22 +34,25 @@ def resolve_memory_dir(cli_dir: str | None) -> Path:
     return Path(chosen).expanduser().resolve()
 
 
-def create_mcp(memory_dir: str | Path, origin: str | None = None) -> FastMCP:
-    store = CodexMemoryStore(memory_dir, origin=origin)
+def create_mcp(memory_dir: str | Path, origin: str | None = None,
+               allow_write: bool = False) -> FastMCP:
+    store = CodexMemoryStore(memory_dir, origin=origin, writable=allow_write)
 
     mcp = FastMCP(
         name="omp-codex",
         instructions=(
-            "Open Memory Protocol (OMP) read-only adapter for OpenAI Codex's native Markdown "
+            "Open Memory Protocol (OMP) adapter for OpenAI Codex's native Markdown "
             "memory (memory_summary.md, MEMORY.md, rollout_summaries/). "
             "Use omp_recall to search and omp_lookup to fetch one memory by identifier. "
-            "remember and forget are not supported; omp_info declares what is."
+            + ("Use omp_remember to save a new memory. forget is not supported; "
+               if allow_write else "remember and forget are not supported; ")
+            + "omp_info declares what is."
         ),
     )
 
     @mcp.tool()
     def omp_info() -> dict[str, Any]:
-        """Capability declaration: which OMP runtime calls this read-only adapter supports."""
+        """Capability declaration: which OMP runtime calls this adapter supports."""
         return store.capability()
 
     @mcp.tool()
@@ -85,11 +91,31 @@ def create_mcp(memory_dir: str | Path, origin: str | None = None) -> FastMCP:
         """Exact fetch by identifier. Returns {results: [{memory}]} or {error: "not_found"}."""
         return store.lookup(identifier, rev=rev, origin=origin)
 
+    if allow_write:
+        @mcp.tool()
+        def omp_remember(
+            body: str,
+            title: str | None = None,
+            tags: list[str] | None = None,
+            media_type: str | None = None,
+            identifier: str | None = None,
+            supersedes: list[str] | None = None,
+            session_id: str | None = None,
+        ) -> dict[str, Any]:
+            """Save a new memory. Returns {identifier, rev, receipt: {outcome: "created"}}.
+
+            Create only: passing identifier or supersedes (a revision) is rejected with
+            reason "invalid". identifier, rev, created_at and provenance are set by the server.
+            """
+            return store.remember(body, title=title, tags=tags, media_type=media_type,
+                                  identifier=identifier, supersedes=supersedes)
+
     mcp._omp_store = store  # type: ignore[attr-defined]  # reachable for tests
     return mcp
 
 
-def run(memory_dir: str | None = None, origin: str | None = None) -> None:
+def run(memory_dir: str | None = None, origin: str | None = None,
+        allow_write: bool = False) -> None:
     """Start the MCP stdio server."""
     logging.basicConfig(
         level=os.environ.get("OMP_LOG_LEVEL", "INFO").upper(),
@@ -97,5 +123,6 @@ def run(memory_dir: str | None = None, origin: str | None = None) -> None:
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
     )
     dir_path = resolve_memory_dir(memory_dir)
-    log.info("omp-codex: memory_dir=%s origin=%s", dir_path, origin or "(derived)")
-    create_mcp(dir_path, origin=origin).run(transport="stdio")
+    log.info("omp-codex: memory_dir=%s origin=%s allow_write=%s",
+             dir_path, origin or "(derived)", allow_write)
+    create_mcp(dir_path, origin=origin, allow_write=allow_write).run(transport="stdio")

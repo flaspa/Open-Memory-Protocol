@@ -8,7 +8,9 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import shutil
 import sys
+import tempfile
 import uuid
 from pathlib import Path
 
@@ -145,6 +147,65 @@ def test_missing_directory_is_empty_not_created(tmp_path=None):
     store = CodexMemoryStore(missing)
     assert store.load_all() == [] and store.recall("x") == {"results": []}
     assert not missing.exists()
+
+
+def test_remember_is_refused_when_read_only():
+    before = _snapshot(FIXTURE)
+    result = CodexMemoryStore(FIXTURE).remember("should not be written")
+    assert result == {"receipt": {"outcome": "rejected", "reason": "forbidden"}}
+    assert _snapshot(FIXTURE) == before
+
+
+def test_remember_then_recall_and_lookup():
+    with tempfile.TemporaryDirectory() as tmp:
+        work = Path(tmp) / "memories"
+        shutil.copytree(FIXTURE, work)
+        native_before = {k: v for k, v in _snapshot(work).items()}
+        store = CodexMemoryStore(work, writable=True)
+
+        made = store.remember("The staging database is called quokka-db.",
+                              title="Staging database name", tags=["infra"])
+        assert made["receipt"] == {"outcome": "created"}
+        assert uuid.UUID(made["identifier"]).version == 4 and made["rev"]
+
+        # Codex's own files are untouched; the memory lives in the extension folder.
+        after = _snapshot(work)
+        assert {k: after[k] for k in native_before} == native_before
+        assert f"extensions/omp/resources/{made['identifier']}.md" in after
+        assert "extensions/omp/instructions.md" in after
+
+        hit = store.recall("quokka")["results"]
+        assert len(hit) == 1
+        mem = hit[0]["memory"]
+        assert mem["identifier"] == made["identifier"] and mem["rev"] == made["rev"]
+        assert mem["title"] == "Staging database name"
+        assert mem["tags"] == ["omp:remembered", "infra"]
+        assert mem["body"] == "The staging database is called quokka-db.\n"
+        assert mem["provenance"][0]["kind"] == "agent" and mem["auditable"] is False
+        assert not NEVER_AT_RUNTIME & mem.keys()
+
+        assert store.lookup(made["identifier"], rev=made["rev"]) == {"results": [{"memory": mem}]}
+        # A second, read-only store over the same directory sees the same memory.
+        assert CodexMemoryStore(work).lookup(made["identifier"])["results"][0]["memory"] == mem
+
+        calls = store.capability()["runtime"]["calls"]
+        assert calls["remember"] is True and calls["forget"] is False
+        assert store.capability()["read_only"] is False
+
+        rejected = {"receipt": {"outcome": "rejected", "reason": "invalid"}}
+        assert store.remember("   ") == rejected
+        assert store.remember("revise", identifier=made["identifier"], supersedes=[made["rev"]]) == rejected
+
+
+def test_mcp_server_adds_remember_only_with_allow_write():
+    try:
+        from codex_adapter.server import create_mcp
+    except ImportError:
+        print("  (mcp not installed: skipping MCP server check)")
+        return
+    with tempfile.TemporaryDirectory() as tmp:
+        tools = asyncio.run(create_mcp(tmp, allow_write=True).list_tools())
+        assert sorted(t.name for t in tools) == ["omp_info", "omp_lookup", "omp_recall", "omp_remember"]
 
 
 def test_mcp_server_exposes_exactly_three_tools():

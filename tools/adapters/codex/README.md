@@ -1,8 +1,8 @@
-# OMP Codex Adapter (read-only prototype)
+# OMP Codex Adapter (prototype)
 
 Runtime MCP adapter for **[SPEC.md v0.6](../../../SPEC.md)** + **[RUNTIME.md v0.1](../../../RUNTIME.md)** that serves **OpenAI Codex's native Markdown memory** as OMP memory objects.
 
-This first iteration is **read-only**. It implements `recall` and `lookup`, declares everything else unsupported, and never writes to the memory directory. It claims no conformance profile yet (see *Limitations*).
+It is **read-only by default**: it implements `recall` and `lookup`, declares everything else unsupported, and never writes to the memory directory. An opt-in `--allow-write` flag adds a create-only `remember` (see *Write mode*). It claims no conformance profile yet (see *Limitations*).
 
 ## What it bridges
 
@@ -79,18 +79,41 @@ args = ["--memory-dir", "/path/to/codex/memories", "serve"]
 | `omp_recall` | `recall` (4.2) | `query` + filters `tags` (all must match), `path_prefix`, `created_after`, `created_before`, `limit`, `cursor` → `{results: [{memory, score, highlight}], next_cursor?}` |
 | `omp_lookup` | `lookup` (4.3) | exact fetch by `identifier` (+ optional `rev`, `origin`) → `{results: [{memory}]}` or `{error: "not_found"}` |
 
-`omp_info` declares `remember`, `forget`, `observe` and `decorate` as `false`. There are no tools for them.
+By default `omp_info` declares `remember`, `forget`, `observe` and `decorate` as `false`, and there are no tools for them.
 
 Recall is lexical: query tokens are counted in the title (weighted ×2) and body. `valid_at` is accepted and has no effect, because Codex memories carry no validity window.
 
+## Write mode (opt-in)
+
+```bash
+omp-codex --memory-dir /path/to/memories --allow-write serve
+omp-codex --memory-dir /path/to/memories --allow-write remember --body "..." --title "..." --tags a,b
+```
+
+With `--allow-write` the server also exposes `omp_remember` (RUNTIME.md 4.1, **create only**) and `omp_info` reports `remember: true`.
+
+- A new memory is one Markdown file with front matter at `extensions/omp/resources/<uuid>.md`, plus a one-time `extensions/omp/instructions.md`. `extensions/<name>/` is the folder Codex reserves for external memory sources; Codex's own generated files are never modified.
+- The server mints `identifier` (UUIDv4), `created_at` and `provenance`; `rev` is the hash of the written file. The response is `{identifier, rev, receipt: {outcome: "created"}}`.
+- Remembered memories are tagged `omp:remembered` and are returned by `omp_recall` and `omp_lookup` immediately.
+- Revising (`identifier` + `supersedes`) is rejected with `reason: "invalid"`; a write to a read-only server is rejected with `reason: "forbidden"`.
+- Not tested against a running Codex: the adapter does not take Codex's `<root>.lock`, and whether Codex's consolidation picks the files up has not been verified.
+
+## Demo
+
+```bash
+python tools/adapters/codex/demo/server.py        # http://127.0.0.1:8765
+```
+
+A single-page local demo that drives the adapter over real MCP stdio. It serves a scratch copy of the synthetic fixture (`demo/.work/`, rebuilt on every start) in write mode. With `--memory-dir <dir>` it serves that directory read-only instead.
+
 ## Limitations
 
-- **Read-only.** No `remember`, `forget`, export or consolidation. Without `remember` and `forget` the adapter does not meet RUNTIME.md's `runtime` profile, and without an export it does not claim SPEC.md's `minimal` profile; `omp_info` reports `"profiles": []`.
-- **Identifiers are derived, not minted.** Codex has no per-memory id. Rollout summaries use the thread id, which is stable across renames. `memory_summary.md` and `MEMORY.md` use origin + path, which RUNTIME.md 3.1 does not allow; a later version needs a sidecar that mints and stores UUIDs.
+- **No `forget`, revisions, export or consolidation.** `remember` exists only in write mode and only creates. Without `forget` the adapter does not meet RUNTIME.md's `runtime` profile, and without an export it does not claim SPEC.md's `minimal` profile; `omp_info` reports `"profiles": []`.
+- **Identifiers of Codex's own files are derived, not minted.** Codex has no per-memory id. Rollout summaries use the thread id, which is stable across renames. `memory_summary.md` and `MEMORY.md` use origin + path, which RUNTIME.md 3.1 does not allow; a later version needs a sidecar that mints and stores UUIDs.
 - **No revision history.** `rev` changes whenever Codex rewrites a file, but only the revision on disk can be looked up, and `ancestors` / `supersedes` are not reported. Two reads of an unchanged file give the same `rev`.
 - **Coarse granularity.** `memory_summary.md` and `MEMORY.md` are each one memory, not split into individual facts.
 - **Origin is derived from the directory path** (hashed) unless `--origin` is given, so moving the directory changes the origin and the two document identifiers. SPEC.md 4.1 asks for an id generated once per store.
-- **No provenance, checksum, scope or tombstones.** Memories Codex has dropped simply disappear; nothing records that they were forgotten.
+- **No checksum, scope or tombstones; no provenance on Codex's own files.** Remembered memories record only an unnamed MCP client as author, so nothing is `auditable`. Memories Codex has dropped simply disappear; nothing records that they were forgotten.
 - **Codex layout is read as found at `openai/codex` main, 2026-12-08.** Codex describes these files as generated state, and their format may change.
 - **`memories.disable_on_external_context`:** if this Codex setting is on, a thread that calls an MCP server may be excluded from Codex's own memory generation.
 

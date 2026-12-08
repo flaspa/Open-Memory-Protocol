@@ -1,7 +1,7 @@
 """CLI entrypoint: omp-codex. Parity with the MCP tools.
 
-Global options (before the subcommand): --memory-dir, --origin
-Subcommands: serve (default), info, recall, lookup
+Global options (before the subcommand): --memory-dir, --origin, --allow-write
+Subcommands: serve (default), info, recall, lookup, remember (needs --allow-write)
 
 Exit codes: 0 on success, 1 on not_found, 2 on usage error.
 """
@@ -30,14 +30,14 @@ def _store(args: argparse.Namespace):
     if not memory_dir:
         sys.stderr.write(f"error: pass --memory-dir or set {MEMORY_DIR_ENV}\n")
         sys.exit(2)
-    return CodexMemoryStore(memory_dir, origin=args.origin)
+    return CodexMemoryStore(memory_dir, origin=args.origin, writable=args.allow_write)
 
 
 def cmd_serve(args: argparse.Namespace) -> None:
     from codex_adapter.server import run
 
     try:
-        run(memory_dir=args.memory_dir, origin=args.origin)
+        run(memory_dir=args.memory_dir, origin=args.origin, allow_write=args.allow_write)
     except ValueError as e:
         sys.stderr.write(f"error: {e}\n")
         sys.exit(2)
@@ -71,13 +71,23 @@ def cmd_lookup(args: argparse.Namespace) -> None:
         sys.exit(1)
 
 
+def cmd_remember(args: argparse.Namespace) -> None:
+    tags = [t.strip() for t in (args.tags or "").split(",") if t.strip()] or None
+    result = _store(args).remember(args.body, title=args.title, tags=tags)
+    _jprint(result)
+    if result["receipt"]["outcome"] == "rejected":
+        sys.exit(1)
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="omp-codex",
-        description="Read-only OMP adapter for OpenAI Codex's Markdown memory",
+        description="OMP adapter for OpenAI Codex's Markdown memory (read-only by default)",
     )
     p.add_argument("--memory-dir", default=None, help="Codex memory directory (required; or $OMP_MEMORY_DIR)")
     p.add_argument("--origin", default=None, help="Override the store origin (default: derived from memory dir)")
+    p.add_argument("--allow-write", action="store_true",
+                   help="Enable remember (create only). Off by default: the adapter is read-only")
     p.add_argument("--version", action="version", version=__version__)
     sub = p.add_subparsers(dest="cmd", metavar="<command>")
 
@@ -98,6 +108,12 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("identifier")
     s.add_argument("--rev", default=None, help="Pin to an exact rev")
     s.set_defaults(func=cmd_lookup)
+
+    s = sub.add_parser("remember", help="Save a new memory (MCP: omp_remember; needs --allow-write)")
+    s.add_argument("--body", required=True)
+    s.add_argument("--title", default=None)
+    s.add_argument("--tags", default=None, help="Comma-separated tags")
+    s.set_defaults(func=cmd_remember)
     return p
 
 

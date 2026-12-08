@@ -1,0 +1,403 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Open Memory Protocol · Codex Memory Adapter</title>
+<link rel="icon" href="data:,">
+<style>
+  :root {
+    --bg: #0a1429; --panel: #111e3b; --panel-2: #16264a; --line: #24375f;
+    --text: #ffffff; --muted: #9fb0d0; --mint: #5eead4; --mint-dim: rgba(94,234,212,.14);
+    --warn: #fca5a5;
+    --mono: ui-monospace, "Cascadia Code", "SF Mono", Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 15px/1.5 "Segoe UI", system-ui, -apple-system, Helvetica, Arial, sans-serif;
+  }
+  .wrap { max-width: 1280px; margin: 0 auto; padding: 28px 32px 48px; }
+  header { display: flex; justify-content: space-between; align-items: flex-end; gap: 24px; flex-wrap: wrap; }
+  h1 { margin: 0; font-size: 34px; font-weight: 700; letter-spacing: -.02em; }
+  .subtitle { color: var(--mint); font-size: 18px; font-weight: 600; margin-top: 2px; }
+  .author { color: var(--muted); font-size: 14px; text-align: right; }
+  .author strong { color: var(--text); font-weight: 600; }
+
+  /* architecture diagram */
+  .arch { display: flex; align-items: stretch; gap: 0; margin: 26px 0 8px; }
+  .node {
+    flex: 1; background: var(--panel); border: 1.5px solid var(--line); border-radius: 12px;
+    padding: 14px 18px; transition: border-color .2s, box-shadow .2s, background .2s;
+  }
+  .node .k { font-size: 12px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); }
+  .node .n { font-size: 17px; font-weight: 600; margin-top: 2px; }
+  .node .d { font-size: 13px; color: var(--muted); margin-top: 2px; font-family: var(--mono); }
+  .node.on { border-color: var(--mint); background: #17305a; outline: 3px solid var(--mint-dim); }
+  .node.on .k { color: var(--mint); }
+  .arrow { width: 64px; display: flex; align-items: center; justify-content: center; color: var(--line); font-size: 26px; transition: color .2s; }
+  .arrow.on { color: var(--mint); }
+  .status { height: 22px; font-size: 13px; color: var(--muted); font-family: var(--mono); margin-bottom: 14px; }
+  .status b { color: var(--mint); font-weight: 600; }
+
+  .grid { display: grid; grid-template-columns: 330px 1fr; gap: 20px; align-items: start; }
+  .col { display: grid; gap: 20px; }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; }
+  .panel h2 { margin: 0 0 10px; font-size: 13px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); font-weight: 600; }
+  .panel h2 code { text-transform: none; letter-spacing: 0; color: var(--mint); font-family: var(--mono); font-size: 12px; margin-left: 6px; }
+
+  .mem { padding: 9px 0; border-top: 1px solid var(--line); }
+  .mem:first-of-type { border-top: 0; padding-top: 2px; }
+  .mem .t { font-weight: 600; }
+  .mem .p { font-family: var(--mono); font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+  .tag { display: inline-block; font-family: var(--mono); font-size: 11px; color: var(--mint); background: var(--mint-dim); border-radius: 999px; padding: 1px 8px; margin: 3px 4px 0 0; }
+
+  .caps { display: grid; grid-template-columns: 1fr; gap: 4px; font-family: var(--mono); font-size: 13px; }
+  .cap.yes { color: var(--mint); } .cap.no { color: var(--muted); }
+  .kv { font-size: 13px; color: var(--muted); margin-top: 10px; overflow-wrap: anywhere; }
+  .kv span { color: var(--text); font-family: var(--mono); font-size: 12px; }
+  details.lim { margin-top: 10px; font-size: 13px; color: var(--muted); }
+  details.lim li { margin: 4px 0; }
+  summary { cursor: pointer; color: var(--text); }
+
+  .search { display: flex; gap: 10px; }
+  input[type=text] {
+    flex: 1; background: var(--bg); border: 1.5px solid var(--line); color: var(--text);
+    border-radius: 10px; padding: 11px 14px; font: inherit; font-size: 16px; outline: none;
+  }
+  input[type=text]:focus { border-color: var(--mint); }
+  button.primary {
+    background: var(--mint); color: #062a26; border: 0; border-radius: 10px; padding: 0 26px;
+    font: inherit; font-weight: 700; font-size: 16px; cursor: pointer;
+  }
+  button.primary:hover { filter: brightness(1.08); }
+  button.primary:disabled { opacity: .5; cursor: default; }
+  .examples { margin-top: 10px; font-size: 13px; color: var(--muted); }
+  .chip {
+    background: transparent; color: var(--text); border: 1px solid var(--line); border-radius: 999px;
+    padding: 4px 12px; margin-left: 6px; font: inherit; font-size: 13px; cursor: pointer;
+  }
+  .chip:hover { border-color: var(--mint); color: var(--mint); }
+
+  .result { border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; margin-top: 10px; cursor: pointer; transition: border-color .15s, background .15s; }
+  .result:hover, .result.sel { border-color: var(--mint); background: var(--panel-2); }
+  .result .top { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; }
+  .result .t { font-weight: 600; font-size: 16px; }
+  .score { font-family: var(--mono); font-size: 13px; color: var(--mint); white-space: nowrap; }
+  .bar { height: 4px; background: var(--line); border-radius: 2px; margin: 8px 0; }
+  .bar i { display: block; height: 100%; background: var(--mint); border-radius: 2px; }
+  .hl { font-size: 14px; color: var(--muted); }
+  mark { background: var(--mint-dim); color: var(--mint); border-radius: 3px; padding: 0 2px; font-weight: 600; }
+  .empty { color: var(--muted); font-size: 14px; padding: 6px 0; }
+  textarea {
+    width: 100%; min-height: 70px; resize: vertical; background: var(--bg); border: 1.5px solid var(--line);
+    color: var(--text); border-radius: 10px; padding: 11px 14px; font: inherit; font-size: 15px; outline: none;
+  }
+  textarea:focus { border-color: var(--mint); }
+  .row { display: flex; gap: 10px; margin-top: 10px; }
+  .row input[type=text] { font-size: 14px; padding: 9px 12px; }
+  .receipt { margin-top: 12px; border: 1px solid var(--mint); border-radius: 10px; padding: 10px 14px; font-size: 13px; }
+  .receipt b { color: var(--mint); } .receipt span { font-family: var(--mono); font-size: 12.5px; }
+  .receipt.bad { border-color: var(--warn); } .receipt.bad b { color: var(--warn); }
+  .linkish { background: none; border: 0; color: var(--mint); font: inherit; cursor: pointer; padding: 0; text-decoration: underline; }
+  .err { color: var(--warn); }
+
+  .meta { display: grid; grid-template-columns: 130px 1fr; gap: 5px 14px; font-size: 13px; margin-bottom: 12px; }
+  .meta dt { color: var(--muted); } .meta dd { margin: 0; font-family: var(--mono); font-size: 12.5px; overflow-wrap: anywhere; }
+  .meta dd.id { color: var(--mint); }
+  pre { margin: 0; font-family: var(--mono); font-size: 12.5px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .body { background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; max-height: 340px; overflow: auto; }
+
+  details.log > summary { font-size: 13px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); font-weight: 600; }
+  details.log > summary b { color: var(--mint); font-family: var(--mono); letter-spacing: 0; }
+  .entry { border-top: 1px solid var(--line); margin-top: 12px; padding-top: 12px; }
+  .entry .lab { font-family: var(--mono); font-size: 13px; color: var(--mint); margin-bottom: 8px; }
+  .entry .lab span { color: var(--muted); }
+  .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .pair .h { font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); margin-bottom: 4px; }
+  .pair pre { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; max-height: 300px; overflow: auto; }
+  @media (max-width: 980px) { .grid, .pair { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Open Memory Protocol</h1>
+      <div class="subtitle">Codex Memory Adapter</div>
+    </div>
+    <div class="author"><strong>Flavia Sparacino, PhD</strong><br>Sensing Places</div>
+  </header>
+
+  <div class="arch" aria-label="Architecture">
+    <div class="node" id="n-files"><div class="k">Source</div><div class="n">Codex Memory Files</div><div class="d">memory_summary.md · rollout_summaries/</div></div>
+    <div class="arrow" id="a-1">→</div>
+    <div class="node" id="n-server"><div class="k">Adapter</div><div class="n">OMP MCP Server</div><div class="d" id="tool-names">omp_info · omp_recall · omp_lookup</div></div>
+    <div class="arrow" id="a-2">→</div>
+    <div class="node" id="n-agent"><div class="k">Consumer</div><div class="n">AI Agent</div><div class="d">MCP client over stdio</div></div>
+  </div>
+  <div class="status" id="status">Connecting to the MCP server…</div>
+
+  <div class="grid">
+    <div class="col">
+      <section class="panel">
+        <h2><span id="mem-title">Synthetic memories</span> <code>omp_recall("")</code></h2>
+        <div class="kv" id="mem-src" hidden></div>
+        <div id="memories"><div class="empty">Loading…</div></div>
+      </section>
+      <section class="panel">
+        <h2>Server capabilities <code>omp_info</code></h2>
+        <div id="caps"><div class="empty">Loading…</div></div>
+      </section>
+    </div>
+
+    <div class="col">
+      <section class="panel" id="remember-panel" hidden>
+        <h2>Remember <code>omp_remember</code></h2>
+        <form id="rform">
+          <textarea id="r-body" placeholder="Something worth keeping, e.g. The Seekr memory layer stores one Markdown file per memory."></textarea>
+          <div class="row">
+            <input type="text" id="r-title" placeholder="Title (optional)" autocomplete="off">
+            <input type="text" id="r-tags" placeholder="Tags, comma-separated (optional)" autocomplete="off">
+            <button class="primary" id="r-go" type="submit">Remember</button>
+          </div>
+        </form>
+        <div id="receipt"></div>
+      </section>
+
+      <section class="panel">
+        <h2>Recall <code>omp_recall</code></h2>
+        <form class="search" id="form">
+          <input type="text" id="q" placeholder="Ask the memory store…" autocomplete="off">
+          <button class="primary" id="go" type="submit">Recall</button>
+        </form>
+        <div class="examples" id="examples">Try:
+          <button class="chip" type="button">flaky integration tests</button>
+          <button class="chip" type="button">status updates Friday</button>
+          <button class="chip" type="button">port collision</button>
+        </div>
+        <div id="results"></div>
+      </section>
+
+      <section class="panel" id="detail-panel" hidden>
+        <h2>Memory <code>omp_lookup</code></h2>
+        <div id="detail"></div>
+      </section>
+
+      <section class="panel">
+        <details class="log" id="log">
+          <summary>MCP messages (JSON-RPC over stdio) · <b id="log-count">0</b></summary>
+          <div id="log-entries"></div>
+        </details>
+      </section>
+    </div>
+  </div>
+</div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const STEP = 260;
+let busy = false;
+
+function light(ids) {
+  for (const id of ["n-files", "a-1", "n-server", "a-2", "n-agent"]) $(id).classList.toggle("on", ids.includes(id));
+}
+function status(html) { $("status").innerHTML = html; }
+
+function logEntry(e) {
+  const div = document.createElement("div");
+  div.className = "entry";
+  const ms = e.ms == null ? "" : ` <span>· ${e.ms} ms</span>`;
+  div.innerHTML = `<div class="lab">${esc(e.label)}${ms}</div>
+    <div class="pair">
+      <div><div class="h">Request → server</div><pre>${esc(JSON.stringify(e.request, null, 2))}</pre></div>
+      <div><div class="h">Response ← server</div><pre>${e.response ? esc(JSON.stringify(e.response, null, 2)) : "(notification: no response)"}</pre></div>
+    </div>`;
+  $("log-entries").prepend(div);
+  $("log-count").textContent = $("log-entries").children.length;
+}
+
+// One real MCP tools/call, with the diagram following the request and the reply.
+async function call(tool, args) {
+  while (busy) await sleep(40);
+  busy = true;
+  try {
+    light(["n-agent"]);
+    status(`<b>AI Agent</b> sends tools/call <b>${tool}</b>`);
+    const pending = fetch("/api/call", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ tool, arguments: args }),
+    }).then((r) => r.json());
+    await sleep(STEP);
+    light(["n-agent", "a-2", "n-server"]);
+    status(`<b>OMP MCP Server</b> handles ${tool}`);
+    await sleep(STEP);
+    light(["n-server", "a-1", "n-files"]);
+    status(tool === "omp_remember" ? `<b>Codex Memory Files</b>: a new memory file is written` : `<b>Codex Memory Files</b> are read`);
+    const [data] = await Promise.all([pending, sleep(STEP)]);
+    light(["n-files", "a-1", "n-server"]);
+    await sleep(STEP);
+    light(["n-server", "a-2", "n-agent"]);
+    if (data.request) logEntry(data);
+    if (data.error) { status(`<span class="err">${esc(tool)} failed: ${esc(data.error)}</span>`); throw new Error(data.error); }
+    status(`<b>AI Agent</b> received the ${tool} response in ${data.ms} ms`);
+    await sleep(STEP);
+    light([]);
+    return data.result;
+  } catch (err) {
+    light([]);
+    status(`<span class="err">${esc(tool)} failed: ${esc(err.message)}</span>`);
+    throw err;
+  } finally { busy = false; }
+}
+
+function markTokens(text, query) {
+  const tokens = [...new Set((query.toLowerCase().match(/[\p{L}\p{N}_]+/gu) || []))];
+  let html = esc(text);
+  if (!tokens.length) return html;
+  const re = new RegExp("(" + tokens.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|") + ")", "gi");
+  return html.replace(re, "<mark>$1</mark>");
+}
+
+function renderMemories(results) {
+  $("memories").innerHTML = results.map(({ memory: m }) => `
+    <div class="mem">
+      <div class="t">${esc(m.title)}</div>
+      <div class="p">${esc(m.path)}</div>
+      ${(m.tags || []).map((t) => `<span class="tag">${esc(t)}</span>`).join("")}
+    </div>`).join("") || `<div class="empty">No memories in this directory.</div>`;
+}
+
+function renderCaps(info) {
+  const calls = info.runtime.calls;
+  const rows = Object.entries(calls).map(([k, v]) =>
+    `<div class="cap ${v ? "yes" : "no"}">${v ? "●" : "○"} ${esc(k)} <span>${v ? "" : "· not supported"}</span></div>`).join("");
+  $("caps").innerHTML = `
+    <div class="caps">${rows}</div>
+    <div class="kv">protocol_version <span>${esc(info.protocol_version)}</span></div>
+    <div class="kv">read_only <span>${esc(info.read_only)}</span> · memories <span>${esc(info.store.memory_count)}</span> · store <span>${esc(info.store.kind)}</span></div>
+    <div class="kv">origin <span>${esc(info.origin)}</span></div>
+    <details class="lim"><summary>Declared limitations (${info.limitations.length})</summary>
+      <ul>${info.limitations.map((l) => `<li>${esc(l)}</li>`).join("")}</ul></details>`;
+}
+
+function renderResults(results, query) {
+  if (!results.length) { $("results").innerHTML = `<div class="empty" style="margin-top:12px">No memories match “${esc(query)}”.</div>`; return; }
+  const max = Math.max(...results.map((r) => r.score || 0)) || 1;
+  $("results").innerHTML = results.map((r, i) => `
+    <div class="result" data-i="${i}" tabindex="0" role="button">
+      <div class="top"><div class="t">${esc(r.memory.title)}</div><div class="score">score ${esc(r.score)}</div></div>
+      <div class="bar"><i style="width:${Math.round(100 * (r.score || 0) / max)}%"></i></div>
+      <div class="hl">…${markTokens(r.highlight || "", query)}…</div>
+      ${(r.memory.tags || []).map((t) => `<span class="tag">${esc(t)}</span>`).join("")}
+    </div>`).join("");
+  $("results").querySelectorAll(".result").forEach((el) => {
+    const open = () => {
+      $("results").querySelectorAll(".result").forEach((x) => x.classList.remove("sel"));
+      el.classList.add("sel");
+      const m = results[+el.dataset.i].memory;
+      lookup(m.identifier, m.rev);
+    };
+    el.addEventListener("click", open);
+    el.addEventListener("keydown", (e) => { if (e.key === "Enter") open(); });
+  });
+}
+
+function renderDetail(m) {
+  const known = new Set(["identifier", "rev", "body", "title", "links"]);
+  const rows = [["identifier", m.identifier, "id"], ["rev", m.rev, "id"]];
+  for (const [k, v] of Object.entries(m)) {
+    if (known.has(k)) continue;
+    if (k === "provenance") { for (const c of v) rows.push(["provenance", `${c.id} · ${c.kind} · ${c.contribution}${c.at ? " · " + c.at : ""}`, ""]); continue; }
+    rows.push([k, Array.isArray(v) ? v.join(", ") : String(v), ""]);
+  }
+  for (const l of m.links || []) rows.push([`link · ${l.rel}`, `${l.target}${l.dangling ? "  (dangling)" : ""}`, ""]);
+  $("detail").innerHTML = `
+    <div class="t" style="font-size:18px;font-weight:600;margin-bottom:10px">${esc(m.title)}</div>
+    <dl class="meta">${rows.map(([k, v, c]) => `<dt>${esc(k)}</dt><dd class="${c}">${esc(v)}</dd>`).join("")}</dl>
+    <div class="body"><pre>${esc(m.body)}</pre></div>`;
+  $("detail-panel").hidden = false;
+  $("detail-panel").scrollIntoView({ behavior: "smooth", block: "nearest" });
+}
+
+async function recall(query) {
+  $("go").disabled = true;
+  try {
+    const res = await call("omp_recall", { query, limit: 10 });
+    renderResults(res.results, query);
+    $("detail-panel").hidden = true;
+  } catch (_) { /* status line already shows the failure */ }
+  finally { $("go").disabled = false; }
+}
+
+async function lookup(identifier, rev) {
+  try {
+    const res = await call("omp_lookup", { identifier, rev });
+    if (res.error) { $("detail").innerHTML = `<div class="empty err">${esc(res.error)}</div>`; $("detail-panel").hidden = false; return; }
+    renderDetail(res.results[0].memory);
+  } catch (_) {}
+}
+
+async function refreshMemories() {
+  renderMemories((await call("omp_recall", { query: "", limit: 100 })).results);
+}
+
+async function remember() {
+  const body = $("r-body").value.trim();
+  if (!body) { $("r-body").focus(); return; }
+  const args = { body };
+  const title = $("r-title").value.trim();
+  const tags = $("r-tags").value.split(",").map((t) => t.trim()).filter(Boolean);
+  if (title) args.title = title;
+  if (tags.length) args.tags = tags;
+  $("r-go").disabled = true;
+  try {
+    const res = await call("omp_remember", args);
+    const r = res.receipt || {};
+    if (r.outcome === "created") {
+      $("receipt").innerHTML = `<div class="receipt"><b>${esc(r.outcome)}</b> · identifier <span>${esc(res.identifier)}</span> · rev <span>${esc(res.rev)}</span>
+        · <button class="linkish" type="button" id="r-open">look it up</button></div>`;
+      $("r-open").addEventListener("click", () => lookup(res.identifier, res.rev));
+      $("r-body").value = ""; $("r-title").value = ""; $("r-tags").value = "";
+      await refreshMemories();
+    } else {
+      $("receipt").innerHTML = `<div class="receipt bad"><b>${esc(r.outcome || "error")}</b> · reason <span>${esc(r.reason || "unknown")}</span></div>`;
+    }
+  } catch (_) {}
+  finally { $("r-go").disabled = false; }
+}
+$("rform").addEventListener("submit", (e) => { e.preventDefault(); remember(); });
+
+$("form").addEventListener("submit", (e) => { e.preventDefault(); const q = $("q").value.trim(); if (q) recall(q); });
+document.querySelectorAll(".chip").forEach((c) => c.addEventListener("click", () => { $("q").value = c.textContent; recall(c.textContent); }));
+
+(async function init() {
+  try {
+    const session = await (await fetch("/api/session")).json();
+    [...session.handshake].forEach(logEntry);
+    if (session.source === "custom") {
+      $("mem-title").textContent = "Live memories";
+      $("mem-src").hidden = false;
+      $("mem-src").innerHTML = `read-only · <span>${esc(session.memory_dir)}</span>`;
+      $("examples").hidden = true;
+    }
+    const info = await call("omp_info", {});
+    renderCaps(info);
+    if (info.runtime.calls.remember) {
+      $("remember-panel").hidden = false;
+      $("tool-names").textContent = "omp_info · omp_recall · omp_lookup · omp_remember";
+      $("mem-title").textContent = "Memories";
+      $("mem-src").hidden = false;
+      $("mem-src").innerHTML = "synthetic fixture (scratch copy) + what you remember";
+    }
+    await refreshMemories();
+    status(`Connected · <b>${esc(session.transport)}</b> · ${esc(session.command)}`);
+  } catch (err) {
+    status(`<span class="err">Could not reach the MCP server: ${esc(err.message)}</span>`);
+  }
+})();
+</script>
+</body>
+</html>
